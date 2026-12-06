@@ -1,0 +1,70 @@
+name: Build Archito ISO
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+
+    steps:
+      - name: Depoyu Çek
+        uses: actions/checkout@v4
+
+      - name: Gerekli Araçları ve Archiso Kur
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm archiso git base-devel
+
+      - name: Archito Profilini Hazırla
+        run: |
+          cp -r /usr/share/archiso/configs/releng/ ./archito-profile
+          sed -i 's/iso_name="archlinux"/iso_name="archito"/g' ./archito-profile/profiledef.sh
+          sed -i 's/iso_label="ARCH_$(date +%Y%m)"/iso_label="ARCHITO_$(date +%Y%m)"/g' ./archito-profile/profiledef.sh
+          echo "Archito" > ./archito-profile/airootfs/etc/hostname
+
+      - name: Calamares ve Masaüstü Paketlerini Ekle
+        run: |
+          cat << 'EOF' >> ./archito-profile/packages.x86_64
+          xorg-server
+          plasma-meta
+          sddm
+          konsole
+          dolphin
+          firefox
+          networkmanager
+          grub
+          efibootmgr
+          os-prober
+          EOF
+          # Calamares ve yenilikçi araçlar için Chaotic-AUR deposunu ekle
+          pacman-key --init
+          pacman-key --recv-key 3056513887B78AEB --keyserver https://ubuntu.com
+          pacman-key --lsign-key 3056513887B78AEB
+          pacman -U --noconfirm 'https://chaotic.cx'
+          pacman -U --noconfirm 'https://chaotic.cx'
+          echo -e "\n[chaotic-aur]\nInclude = /etc/pacman.d/chaotic-mirrorlist" >> ./archito-profile/pacman.conf
+          echo "calamares" >> ./archito-profile/packages.x86_64
+
+      - name: Servisleri Aktifleştir (SDDM ve NetworkManager)
+        run: |
+          mkdir -p ./archito-profile/airootfs/etc/systemd/system/multi-user.target.wants
+          ln -s /usr/lib/systemd/system/NetworkManager.service ./archito-profile/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service
+          ln -s /usr/lib/systemd/system/sddm.service ./archito-profile/airootfs/etc/systemd/system/display-manager.service
+
+      - name: Archito ISO Dosyasını Derle
+        run: |
+          mkdir -p ./out
+          mkarchiso -v -w /tmp/archiso-work -o ./out ./archito-profile
+
+      - name: Archito ISO'yu Yayınla (Release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-${{ github.run_number }}
+          name: Archito Linux v1.0 (Build ${{ github.run_number }})
+          files: ./out/*.iso
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
